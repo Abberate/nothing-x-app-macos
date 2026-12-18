@@ -1,4 +1,4 @@
-NOTHING X APP pour macOS — version 1.0.3
+NOTHING X APP pour macOS — version 1.0.4
 Application compagnon pour écouteurs Nothing & CMF.
 
 APPLICATION NON OFFICIELLE ET NON HOMOLOGUÉE : elle n'est ni développée, ni
@@ -31,6 +31,14 @@ AVANT DE VOUS CONNECTER
   téléphone si elle est ouverte. L'app se connecte toute seule dès que
   c'est possible.
 
+NOUVEAU DANS LA 1.0.4
+- Panneau de la barre des menus redessiné : écouteurs et état de
+  connexion, jauges de batterie gauche, droite et boîtier, grandes
+  tuiles pour le contrôle du bruit, mode faible latence et détection
+  intra-auriculaire en un clic, mode clair et sombre.
+- Quitter l'app ne provoque plus de rapport de plantage : la connexion
+  Bluetooth est refermée proprement avant la fin.
+
 NOUVEAU DANS LA 1.0.3
 - Barre des menus : fermer la fenêtre ne quitte plus l'app. Elle reste en
   haut de l'écran, avec la batterie et le contrôle du bruit à portée de
@@ -57,7 +65,7 @@ CRÉDITS
 
 -----------------------------------------------------------------------
 
-NOTHING X APP for macOS — version 1.0.3
+NOTHING X APP for macOS — version 1.0.4
 Companion app for Nothing & CMF earbuds.
 
 UNOFFICIAL, NON-CERTIFIED APP: not developed, affiliated with, endorsed or
@@ -86,6 +94,13 @@ BEFORE CONNECTING
 - Only one app at a time can control the earbuds: close Ear (web) in
   your browser, and the Nothing X app on your phone if it is open. The
   app connects on its own as soon as it can.
+
+NEW IN 1.0.4
+- Redesigned menu bar panel: earbuds and connection state, left, right
+  and case battery gauges, large noise control tiles, low lag mode and
+  in-ear detection one click away, light and dark.
+- Quitting no longer triggers a crash report: the Bluetooth link is
+  closed cleanly before the app ends.
 
 NEW IN 1.0.3
 - Menu bar: closing the window no longer quits the app. It stays at the

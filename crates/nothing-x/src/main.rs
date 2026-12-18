@@ -44,6 +44,21 @@ fn app_icon() -> egui::IconData {
 
 fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // Development aid: render the menu bar panel (demo earbuds) to `<path>-light.png`
+    // and `<path>-dark.png`, then quit.
+    if let Ok(out) = std::env::var("NOTHINGX_DUMP_PANEL") {
+        nothing_x::ui::use_language(std::env::var("NOTHINGX_LANG").ok().as_deref());
+        let session = nothing_x::session::SessionHandle::spawn_demo(|| {});
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let model = nothing_x::ui::menu_model(&session.snapshot());
+        nothing_x::menubar::set_app_icon(include_bytes!("../../../packaging/icon_1024.png"));
+        for (dark, suffix) in [(false, "light"), (true, "dark")] {
+            if let Some(png) = nothing_x::menubar::render_png(model.clone(), nothing_x::ui::MENU_ACCENT, dark) {
+                let _ = std::fs::write(format!("{out}-{suffix}.png"), png);
+            }
+        }
+        return Ok(());
+    }
     if let Some(out) = std::env::var_os("NOTHINGX_DMG_BG") {
         // Installer artwork (see scripts/make_dmg.sh).
         let size = nothing_x::ui::dmg_bg::SIZE;
@@ -85,9 +100,23 @@ fn main() -> eframe::Result {
         persistence_path: test_run().then(|| std::env::temp_dir().join("nothing-x-app-test.ron")),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         nothing_x::ui::APP_NAME,
         options,
         Box::new(|cc| Ok(Box::new(nothing_x::ui::NothingApp::new(cc)))),
-    )
+    );
+    // Settings are saved and every Bluetooth and AppKit object is released by now (see
+    // `on_exit`). Leave without running exit-time destructors and handlers, which raced
+    // with IOBluetooth's own teardown.
+    if let Err(e) = &result {
+        eprintln!("{e}");
+    }
+    quit_now(if result.is_ok() { 0 } else { 1 })
+}
+
+fn quit_now(code: i32) -> ! {
+    unsafe extern "C" {
+        fn _exit(code: i32) -> !;
+    }
+    unsafe { _exit(code) }
 }

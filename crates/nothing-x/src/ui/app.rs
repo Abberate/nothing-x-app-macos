@@ -238,21 +238,9 @@ impl NothingApp {
             app.menubar = crate::menubar::install(
                 &cc.egui_ctx,
                 &super::dotmatrix::menu_bar_png(),
+                MENU_ACCENT,
                 Box::new(move || menu_model(&s1.snapshot())),
-                Box::new(move |action| {
-                    let snap = s2.snapshot();
-                    let strength = match snap.state.anc {
-                        Some(AncMode::NoiseCancelling(s)) => s,
-                        _ => AncStrength::High,
-                    };
-                    let mode = match action {
-                        1 => AncMode::NoiseCancelling(strength),
-                        2 => AncMode::Transparency,
-                        3 => AncMode::Off,
-                        _ => return,
-                    };
-                    s2.act(Action::SetAnc(mode));
-                }),
+                Box::new(move |action| menu_action(&s2, action)),
             );
         }
         app
@@ -605,7 +593,13 @@ impl eframe::App for NothingApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Tear down in order on the main thread: the session thread first, then any RFCOMM
+        // channel it left, then the status item, so nothing calls back into freed objects
+        // while the process ends.
         self.session.shutdown();
+        #[cfg(target_os = "macos")]
+        nothing_bt::close_all();
+        crate::menubar::uninstall();
     }
 }
 
@@ -1809,67 +1803,90 @@ fn modal_message(c: &Cx, card: Rect, title: T, body: T) -> bool {
     widgets::button(c.ui, p, ok, "msg-ok", t(T::Done), ButtonKind::Primary, true).clicked()
 }
 
-/// What the menu bar item shows: earbuds, batteries and noise control.
-fn menu_model(snap: &crate::session::Snapshot) -> crate::menubar::Model {
-    use crate::menubar::Line;
+/// Menu bar panel accent (Nothing red).
+pub const MENU_ACCENT: crate::menubar::Accent =
+    crate::menubar::Accent(0xD7 as f64 / 255.0, 0x19 as f64 / 255.0, 0x21 as f64 / 255.0);
+
+/// Panel actions (noise modes, then switches).
+const ACT_NC: u32 = 1;
+const ACT_TRANSPARENCY: u32 = 2;
+const ACT_OFF: u32 = 3;
+const ACT_LOW_LAG: u32 = 10;
+const ACT_IN_EAR: u32 = 11;
+
+/// What the menu bar panel shows: earbuds, batteries, noise control and two switches.
+pub fn menu_model(snap: &crate::session::Snapshot) -> crate::menubar::Model {
+    use crate::menubar::{Choice, Gauge, Glyph, Link, Model, Switch};
     let st = &snap.state;
-    let mut lines = Vec::new();
-    match &snap.device {
-        None => lines.push(Line::Info(t(T::MenuNoDevice).to_string())),
-        Some(device) => {
-            let ready = snap.phase == Phase::Ready;
-            let status = if ready {
-                t(T::Connected)
-            } else {
-                t(T::NotConnected)
-            };
-            lines.push(Line::Info(format!("{} · {status}", device.name)));
-            let parts: Vec<String> = [
-                (t(T::Left), st.left),
-                (t(T::Right), st.right),
-                (t(T::Case), st.case),
-            ]
-            .into_iter()
-            .filter_map(|(label, b)| {
-                b.map(|b| {
-                    format!(
-                        "{label} {} %{}",
-                        b.percent,
-                        if b.charging { " ⚡" } else { "" }
-                    )
-                })
-            })
-            .collect();
-            if !parts.is_empty() {
-                lines.push(Line::Info(parts.join(" · ")));
-            }
-            lines.push(Line::Separator);
-            let modes = [
-                (
-                    t(T::AncNc),
-                    matches!(st.anc, Some(AncMode::NoiseCancelling(_))),
-                    1,
-                ),
-                (
-                    t(T::AncTransparency),
-                    st.anc == Some(AncMode::Transparency),
-                    2,
-                ),
-                (t(T::Off), st.anc == Some(AncMode::Off), 3),
-            ];
-            for (title, checked, action) in modes {
-                lines.push(Line::Item {
-                    title: title.to_string(),
-                    checked,
-                    enabled: ready,
-                    action,
-                });
-            }
-        }
-    }
-    crate::menubar::Model {
-        lines,
+    let mut model = Model {
+        title: APP_NAME.to_string(),
+        status: t(T::MenuNoDevice).to_string(),
+        link: Link::Disconnected,
+        gauges: Vec::new(),
+        choices_title: t(T::MenuNoise).to_string(),
+        choices: Vec::new(),
+        switches: Vec::new(),
         open: t(T::MenuOpen).to_string(),
         quit: t(T::MenuQuit).to_string(),
+    };
+    let Some(device) = &snap.device else {
+        return model;
+    };
+    model.title = device.name.clone();
+    (model.link, model.status) = match snap.phase {
+        Phase::Ready => (Link::Connected, t(T::Connected).to_string()),
+        Phase::Idle | Phase::WaitingForDevice => (Link::Disconnected, t(T::NotConnected).to_string()),
+        _ => (Link::Connecting, t(T::PhaseConnecting).to_string()),
+    };
+    if snap.phase != Phase::Ready {
+        return model;
     }
+    for (label, b) in [(T::Left, st.left), (T::Right, st.right), (T::Case, st.case)] {
+        if let Some(b) = b {
+            model.gauges.push(Gauge {
+                label: t(label).to_string(),
+                percent: Some(b.percent.min(100)),
+                charging: b.charging,
+            });
+        }
+    }
+    let modes = [
+        (T::AncNc, Glyph::NoiseCancelling, matches!(st.anc, Some(AncMode::NoiseCancelling(_))), ACT_NC),
+        (T::AncTransparency, Glyph::Transparency, st.anc == Some(AncMode::Transparency), ACT_TRANSPARENCY),
+        (T::Off, Glyph::Off, st.anc == Some(AncMode::Off), ACT_OFF),
+    ];
+    for (label, glyph, selected, action) in modes {
+        model.choices.push(Choice {
+            label: t(label).to_string(),
+            glyph,
+            selected,
+            enabled: true,
+            action,
+        });
+    }
+    if let Some(on) = st.low_latency {
+        model.switches.push(Switch { label: t(T::LowLag).to_string(), on, enabled: true, action: ACT_LOW_LAG });
+    }
+    if let Some(on) = st.in_ear_detection {
+        model.switches.push(Switch { label: t(T::InEar).to_string(), on, enabled: true, action: ACT_IN_EAR });
+    }
+    model
+}
+
+/// Applies a panel action.
+fn menu_action(session: &SessionHandle, action: u32) {
+    let snap = session.snapshot();
+    let strength = match snap.state.anc {
+        Some(AncMode::NoiseCancelling(s)) => s,
+        _ => AncStrength::High,
+    };
+    let a = match action {
+        ACT_NC => Action::SetAnc(AncMode::NoiseCancelling(strength)),
+        ACT_TRANSPARENCY => Action::SetAnc(AncMode::Transparency),
+        ACT_OFF => Action::SetAnc(AncMode::Off),
+        ACT_LOW_LAG => Action::SetLowLatency(!snap.state.low_latency.unwrap_or(false)),
+        ACT_IN_EAR => Action::SetInEarDetection(!snap.state.in_ear_detection.unwrap_or(false)),
+        _ => return,
+    };
+    session.act(a);
 }

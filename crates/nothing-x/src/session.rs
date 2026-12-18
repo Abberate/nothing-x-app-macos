@@ -145,6 +145,8 @@ enum Input {
 pub struct SessionHandle {
     tx: Sender<Input>,
     shared: Arc<RwLock<Snapshot>>,
+    /// Receives one message (or disconnects) when the session thread has ended.
+    done: crossbeam_channel::Receiver<()>,
 }
 
 impl SessionHandle {
@@ -152,11 +154,15 @@ impl SessionHandle {
         let (tx, rx) = unbounded();
         let shared = Arc::new(RwLock::new(Snapshot::default()));
         let session = Session::new(rx, tx.clone(), shared.clone(), Arc::new(on_change));
+        let (done_tx, done) = crossbeam_channel::bounded(1);
         std::thread::Builder::new()
             .name("nothing-session".into())
-            .spawn(move || session.run())
+            .spawn(move || {
+                session.run();
+                let _ = done_tx.send(());
+            })
             .expect("spawn session thread");
-        SessionHandle { tx, shared }
+        SessionHandle { tx, shared, done }
     }
 
     /// A simulated CMF Buds Pro 2, for trying the UI without hardware (`--demo`).
@@ -165,11 +171,15 @@ impl SessionHandle {
         let shared = Arc::new(RwLock::new(Snapshot::default()));
         let mut session = Session::new(rx, tx.clone(), shared.clone(), Arc::new(on_change));
         session.demo = true;
+        let (done_tx, done) = crossbeam_channel::bounded(1);
         std::thread::Builder::new()
             .name("nothing-session-demo".into())
-            .spawn(move || session.run())
+            .spawn(move || {
+                session.run();
+                let _ = done_tx.send(());
+            })
             .expect("spawn session thread");
-        let handle = SessionHandle { tx, shared };
+        let handle = SessionHandle { tx, shared, done };
         handle.connect(PairedDevice {
             name: "CMF Buds Pro 2".into(),
             address: "00-00-00-00-00-00".into(),
@@ -195,8 +205,11 @@ impl SessionHandle {
         let _ = self.tx.send(Input::Command(Command::Act(action)));
     }
 
+    /// Stops the session thread and waits for it (bounded: the thread may itself be
+    /// waiting for the main thread, which is the one calling this).
     pub fn shutdown(&self) {
         let _ = self.tx.send(Input::Command(Command::Shutdown));
+        let _ = self.done.recv_timeout(Duration::from_millis(400));
     }
 }
 

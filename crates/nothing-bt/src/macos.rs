@@ -113,8 +113,11 @@ define_class!(
         #[unsafe(method(rfcommChannelClosed:))]
         unsafe fn rfcomm_closed(&self, _channel: Option<&IOBluetoothRFCOMMChannel>) {
             let link = self.ivars().link;
-            LINKS.with(|l| {
-                if let Some(state) = l.borrow_mut().get_mut(&link) {
+            // `try_with`: this can run while the process is ending.
+            let _ = LINKS.try_with(|l| {
+                if let Ok(mut l) = l.try_borrow_mut()
+                    && let Some(state) = l.get_mut(&link)
+                {
                     state.channel = None;
                 }
             });
@@ -154,8 +157,10 @@ thread_local! {
 static NEXT_LINK: AtomicU64 = AtomicU64::new(1);
 
 fn send(link: u64, ev: LinkEvent) {
-    LINKS.with(|l| {
-        if let Some(s) = l.borrow().get(&link) {
+    let _ = LINKS.try_with(|l| {
+        if let Ok(l) = l.try_borrow()
+            && let Some(s) = l.get(&link)
+        {
             (s.delegate.ivars().sink)(ev);
         }
     });
@@ -314,16 +319,42 @@ impl Link {
     pub fn close(&self) {
         let id = self.id;
         on_main(move || {
-            let state = LINKS.with(|l| l.borrow_mut().remove(&id));
-            if let Some(state) = state
-                && let Some(channel) = state.channel
-            {
-                unsafe {
-                    let _ = channel.setDelegate(None);
-                    channel.closeChannel();
-                }
+            let state = LINKS
+                .try_with(|l| l.try_borrow_mut().ok().and_then(|mut l| l.remove(&id)))
+                .ok()
+                .flatten();
+            if let Some(state) = state {
+                close_state(state);
             }
         });
+    }
+}
+
+fn close_state(state: LinkState) {
+    if let Some(channel) = state.channel {
+        unsafe {
+            // Detach first: no callback may reach the delegate once it is gone.
+            let _ = channel.setDelegate(None);
+            channel.closeChannel();
+        }
+    }
+}
+
+/// Closes every open link right away. Call it on the main thread when the app quits, so
+/// no RFCOMM channel outlives its delegate while the process ends.
+pub fn close_all() {
+    if !is_main_thread() {
+        return;
+    }
+    let states: Vec<LinkState> = LINKS
+        .try_with(|l| {
+            l.try_borrow_mut()
+                .map(|mut l| l.drain().map(|(_, s)| s).collect())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    for state in states {
+        close_state(state);
     }
 }
 

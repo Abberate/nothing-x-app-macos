@@ -149,6 +149,7 @@ strings! {
     MenuOpen => ["Open Nothing X App", "Ouvrir Nothing X App", "Abrir Nothing X App", "Nothing X App öffnen", "Apri Nothing X App"],
     MenuQuit => ["Quit Nothing X App", "Quitter Nothing X App", "Salir de Nothing X App", "Nothing X App beenden", "Esci da Nothing X App"],
     MenuNoDevice => ["No earbuds connected", "Aucun écouteur connecté", "Ningún auricular conectado", "Keine Ohrhörer verbunden", "Nessun auricolare connesso"],
+    MenuNoise => ["Noise control", "Contrôle du bruit", "Control de ruido", "Geräuschkontrolle", "Controllo del rumore"],
     Off => ["Off", "Désactivé", "Desactivado", "Aus", "Disattivato"],
     TapToRing => ["Play a sound", "Faire sonner", "Reproducir sonido", "Ton abspielen", "Riproduci suono"],
 
