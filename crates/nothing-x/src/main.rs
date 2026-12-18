@@ -68,7 +68,10 @@ fn main() -> eframe::Result {
                 .with_resizable(false)
                 .with_decorations(false)
                 .with_icon(egui::IconData::default()),
-            persistence_path: Some(std::env::temp_dir().join("nothing-x-app-test.ron")),
+            // Its own throw-away storage, and never a remembered window size: the
+            // picture must be rendered at exactly SIZE.
+            persistence_path: Some(std::env::temp_dir().join("nothing-x-app-dmg.ron")),
+            persist_window: false,
             ..Default::default()
         };
         return eframe::run_native(
